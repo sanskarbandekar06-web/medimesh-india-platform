@@ -319,6 +319,29 @@ export default function AccountOverviewPage() {
               </div>
               <ArrowForwardIcon size={16} className="text-[var(--color-outline)]" />
             </Link>
+
+            <Link
+              href="/portal"
+              className="p-4 rounded-[var(--radius-lg)] bg-[var(--color-surface-container-lowest,#ffffff)] border border-teal-200 hover:bg-teal-50/50 transition-colors flex items-center justify-between sm:col-span-2"
+            >
+              <div className="flex items-center gap-3">
+                <ShieldIcon size={20} className="text-teal-700" />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-heading text-sm font-bold text-[var(--color-on-surface)]">
+                      Hospital Portal (Institutional Workspace)
+                    </h3>
+                    <span className="text-[10px] font-semibold text-teal-800 bg-teal-100 px-1.5 py-0.5 rounded">
+                      Authorized Facility Reps
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--color-on-surface-variant)]">
+                    Access facility workspaces, inspect published profiles, and submit factual change proposals.
+                  </p>
+                </div>
+              </div>
+              <ArrowForwardIcon size={16} className="text-teal-700" />
+            </Link>
           </div>
         </div>
 

@@ -201,9 +201,14 @@ export const CORRECTION_FIELD_WHITELIST: Record<
  */
 export const PROHIBITED_CORRECTION_FIELDS = [
   'diagnosis',
+  'diagnoses',
   'patientHistory',
+  'patientInfo',
+  'patientInformation',
   'prescription',
+  'prescriptions',
   'medicalRecord',
+  'medicalRecords',
   'aadhaar',
   'phi',
   'clinicalOutcome',
@@ -212,6 +217,7 @@ export const PROHIBITED_CORRECTION_FIELDS = [
   'suitability',
   'recommendationScore',
   'qualityScore',
+  'trustScore',
   'treatmentGuarantee',
   'admissionGuarantee',
   'cashlessGuarantee',

@@ -232,6 +232,43 @@ export class SyntheticUserStore {
       createdAt: now,
     };
     this.notifications.set(notifUser2.id, notifUser2);
+
+    // 3. Synthetic Demo Facility Representative 001
+    const userRep1: User = {
+      id: 'user-demo-rep-001',
+      authIdentifier: 'auth-rep-001',
+      displayName: 'Demo Facility Representative 001',
+      preferredLanguage: 'en',
+      status: 'ACTIVE',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.users.set(userRep1.id, userRep1);
+
+    const prefRep1: UserPreference = {
+      userId: userRep1.id,
+      locationMode: 'SELECTED',
+      locationDisplayName: 'Bengaluru, Karnataka',
+      locationCity: 'Bengaluru',
+      locationState: 'Karnataka',
+      reduceMotion: false,
+      largerText: false,
+      highContrast: false,
+      emailUpdates: true,
+      serviceAnnouncements: true,
+      updatedAt: now,
+    };
+    this.preferences.set(userRep1.id, prefRep1);
+
+    const notifRep1: PlatformNotification = {
+      id: 'notif-demo-rep-001-1',
+      userId: userRep1.id,
+      type: 'SYSTEM',
+      title: 'Facility Portal Access Active',
+      message: 'Your representation for MEDIMESH Specialty Heart Center — Bengaluru is approved. You can submit factual change proposals.',
+      createdAt: now,
+    };
+    this.notifications.set(notifRep1.id, notifRep1);
   }
 }
 

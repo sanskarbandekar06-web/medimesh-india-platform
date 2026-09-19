@@ -22,6 +22,7 @@ import {
   MedicalServicesIcon,
   ShieldIcon,
   InfoIcon,
+  BuildingIcon,
 } from '@/components/global/icons';
 import { DropdownMenu, DropdownTrigger, DropdownContent, DropdownItem, DropdownLabel, DropdownDivider } from '@/design-system/primitives/dropdown-menu';
 import { LocationSelector } from '@/components/location';
@@ -181,6 +182,11 @@ export function Header({
                 </DropdownItem>
                 <DropdownItem icon={<InfoIcon size={16} />}>
                   <Link href="/#legal">Legal &amp; Platform Policies</Link>
+                </DropdownItem>
+                <DropdownDivider />
+                <DropdownLabel>Institutional Access</DropdownLabel>
+                <DropdownItem icon={<BuildingIcon size={16} />}>
+                  <Link href="/portal">Hospital Portal</Link>
                 </DropdownItem>
               </DropdownContent>
             </DropdownMenu>
@@ -387,6 +393,9 @@ export function MobileDrawer({
             </Link>
             <Link href="/#help" onClick={onClose} className="py-2 px-2 hover:bg-[var(--color-surface-container)] rounded font-medium text-[var(--color-on-surface)]">
               Help &amp; Support
+            </Link>
+            <Link href="/portal" onClick={onClose} className="py-2 px-2 hover:bg-[var(--color-surface-container)] rounded font-semibold text-teal-800">
+              Hospital Portal (Institutional)
             </Link>
           </div>
         </div>

@@ -26,6 +26,12 @@ export const SYNTHETIC_DEMO_USERS: Record<string, AuthUser> = {
     displayName: 'Demo User 002',
     preferredLanguage: 'en',
   },
+  'user-demo-rep-001': {
+    id: 'user-demo-rep-001',
+    authIdentifier: 'auth-rep-001',
+    displayName: 'Demo Facility Representative 001',
+    preferredLanguage: 'en',
+  },
 };
 
 const STORAGE_KEY = 'medimesh_demo_auth_user_id';

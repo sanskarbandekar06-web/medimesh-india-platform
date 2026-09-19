@@ -88,6 +88,9 @@ export function Footer() {
             <Link href="/#legal" className="text-[var(--color-on-surface-variant)] hover:text-[var(--color-primary)] transition-colors">
               Legal, Privacy &amp; Terms
             </Link>
+            <Link href="/portal" className="text-[var(--color-on-surface-variant)] hover:text-[var(--color-primary)] transition-colors font-medium text-teal-800">
+              Hospital Portal (Institutional)
+            </Link>
           </div>
         </div>
 
