@@ -32,6 +32,36 @@ export const SYNTHETIC_DEMO_USERS: Record<string, AuthUser> = {
     displayName: 'Demo Facility Representative 001',
     preferredLanguage: 'en',
   },
+  'user-demo-rep-002': {
+    id: 'user-demo-rep-002',
+    authIdentifier: 'auth-rep-002',
+    displayName: 'Demo Facility Representative 002',
+    preferredLanguage: 'en',
+  },
+  'user-ops-admin-001': {
+    id: 'user-ops-admin-001',
+    authIdentifier: 'auth-ops-admin-001',
+    displayName: 'Demo Ops Admin 001',
+    preferredLanguage: 'en',
+  },
+  'user-ops-reviewer-001': {
+    id: 'user-ops-reviewer-001',
+    authIdentifier: 'auth-ops-reviewer-001',
+    displayName: 'Demo Ops Reviewer 001',
+    preferredLanguage: 'en',
+  },
+  'user-ops-researcher-001': {
+    id: 'user-ops-researcher-001',
+    authIdentifier: 'auth-ops-researcher-001',
+    displayName: 'Demo Ops Researcher 001',
+    preferredLanguage: 'en',
+  },
+  'reviewer-demo-001': {
+    id: 'reviewer-demo-001',
+    authIdentifier: 'auth-rev-001',
+    displayName: 'Demo Reviewer 001',
+    preferredLanguage: 'en',
+  },
 };
 
 const STORAGE_KEY = 'medimesh_demo_auth_user_id';

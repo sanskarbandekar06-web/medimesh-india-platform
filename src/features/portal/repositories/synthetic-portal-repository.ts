@@ -58,6 +58,25 @@ export class SyntheticPortalStore {
     };
     this.representatives.set(repId, rep);
 
+    // Seed 1 pending representation request for hosp-002 (Phase 09 requirement)
+    const rep2Id = 'rep-demo-002';
+    const rep2: FacilityRepresentative = {
+      id: rep2Id,
+      facilityId: 'hosp-002',
+      userId: 'user-demo-rep-002',
+      role: 'REPRESENTATIVE',
+      status: 'REQUESTED',
+      officialEmail: 'admin@kemhospital.synthetic-demo.org',
+      officialDesignation: 'Assistant Medical Superintendent',
+      department: 'Hospital Administration',
+      workPhone: '+91-20-26065000',
+      authorizationDocumentUrl: 'synthetic://demo-docs/kem-authorization-letter.pdf',
+      requestedAt: '2026-09-18T09:00:00Z',
+      createdAt: '2026-09-18T09:00:00Z',
+      updatedAt: '2026-09-18T09:00:00Z',
+    };
+    this.representatives.set(rep2Id, rep2);
+
     // Seed 1 SUBMITTED proposal
     const prop1Id = 'prop-demo-001';
     this.proposals.set(prop1Id, {

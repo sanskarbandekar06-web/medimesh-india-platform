@@ -451,6 +451,11 @@ export class SyntheticRepository
     return Array.from(this.services.values()).map((s) => ({ ...s }));
   }
 
+  async getServiceById(id: string): Promise<ServiceCapability | null> {
+    const s = this.services.get(id);
+    return s ? { ...s } : null;
+  }
+
   async findServiceBySlug(slug: string): Promise<ServiceCapability | null> {
     for (const s of this.services.values()) {
       if (s.slug === slug) return { ...s };
@@ -754,6 +759,10 @@ export class SyntheticRepository
     return { ...updated };
   }
 
+  async listSources(): Promise<SourceProvenance[]> {
+    return Array.from(this.sources.values()).map((s) => ({ ...s }));
+  }
+
   // ---------------------------------------------------------------------------
   // Revision Repository
   // ---------------------------------------------------------------------------
@@ -902,9 +911,9 @@ export class SyntheticRepository
     return { ...entry };
   }
 
-  async getAuditTrail(entityType: string, entityId: string): Promise<AuditLogEntry[]> {
+  async getAuditTrail(entityType?: string, entityId?: string): Promise<AuditLogEntry[]> {
     return this.auditLogs
-      .filter((a) => a.entityType === entityType && a.entityId === entityId)
+      .filter((a) => (!entityType || a.entityType === entityType) && (!entityId || a.entityId === entityId))
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
       .map((a) => ({ ...a }));
   }

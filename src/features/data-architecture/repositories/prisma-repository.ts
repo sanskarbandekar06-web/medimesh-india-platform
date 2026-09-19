@@ -375,6 +375,18 @@ export class PrismaRepository
     }));
   }
 
+  async getServiceById(id: string): Promise<ServiceCapability | null> {
+    const r = await this.prisma.serviceCapability.findUnique({ where: { id } });
+    if (!r) return null;
+    return {
+      id: r.id,
+      slug: r.slug,
+      name: r.name,
+      category: r.category,
+      description: r.description,
+    };
+  }
+
   async findServiceBySlug(slug: string): Promise<ServiceCapability | null> {
     const r = await this.prisma.serviceCapability.findUnique({ where: { slug } });
     if (!r) return null;
@@ -657,6 +669,13 @@ export class PrismaRepository
       },
     });
     return this.mapSourceProvenance(row);
+  }
+
+  async listSources(): Promise<SourceProvenance[]> {
+    const rows = await this.prisma.sourceProvenance.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
+    return (rows as any[]).map((r) => this.mapSourceProvenance(r));
   }
 
   // ---------------------------------------------------------------------------

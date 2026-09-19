@@ -33,11 +33,16 @@ import type {
   ReviewDecisionPayload,
   TargetResolutionResult,
   CorrectionTargetEntityType,
+  CorrectionStatus,
 } from '../domain/index.ts';
+import type { SourceType } from '../../data-architecture/domain/index.ts';
 import {
   CorrectionTargetResolver,
   type ICorrectionTargetResolver,
 } from './correction-target-resolver.ts';
+import {
+  ControlledPublicationService,
+} from '../../admin-research/services/controlled-publication-service.ts';
 
 export interface ICorrectionService {
   submitCorrection(req: CorrectionSubmissionRequest): Promise<CorrectionSubmission>;
@@ -61,11 +66,13 @@ export class CorrectionService implements ICorrectionService {
   private auditRepo: IAuditLogRepository;
   private notifRepo: INotificationRepository;
   private targetResolver: ICorrectionTargetResolver;
+  private controlledPubService: ControlledPublicationService;
 
   constructor(
     repo: SyntheticRepository = getDefaultRepository(),
     notifRepo: INotificationRepository = syntheticNotificationRepository,
-    targetResolver?: ICorrectionTargetResolver
+    targetResolver?: ICorrectionTargetResolver,
+    controlledPubService?: ControlledPublicationService
   ) {
     this.repo = repo;
     this.correctionRepo = repo;
@@ -74,6 +81,15 @@ export class CorrectionService implements ICorrectionService {
     this.auditRepo = repo;
     this.notifRepo = notifRepo;
     this.targetResolver = targetResolver ?? new CorrectionTargetResolver(repo);
+    this.controlledPubService =
+      controlledPubService ??
+      new ControlledPublicationService({
+        sourceRepo: repo,
+        revisionRepo: repo,
+        auditRepo: repo,
+        notifRepo: notifRepo,
+        correctionRepo: repo,
+      });
   }
 
   async resolveTarget(
@@ -316,88 +332,31 @@ export class CorrectionService implements ICorrectionService {
         throw new Error('Reviewer Source Error: Source organization cannot be empty.');
       }
 
-      // 3. ATOMIC UNIT OF WORK
-      // Step A: Create canonical SourceProvenance (inheriting target's actual dataOrigin)
-      const newSource = await this.sourceRepo.createSource({
-        sourceType: vs.sourceType,
-        sourceOrganization: vs.sourceOrganization.trim(),
-        sourceTitle: vs.sourceTitle?.trim() || 'Verified Documentation Review',
-        sourceUrl: vs.sourceUrl?.trim() || undefined,
-        verificationState: 'MEDIMESH_VERIFIED',
-        reviewedBy: payload.reviewerId,
-        publishedAt: vs.publishedAt || new Date().toISOString(),
-        collectedAt: new Date().toISOString(),
-        lastReviewedAt: new Date().toISOString(),
-        notes: vs.verificationNotes?.trim() || payload.resolutionNotes,
-        dataOrigin: resolution.dataOrigin, // CRITICAL: Preserves target origin!
-      });
-
-      // Step B: Get revision history to determine revisionNumber
-      const history = await this.revisionRepo.getRevisionHistory(
-        correction.targetEntityType,
-        correction.targetEntityId
-      );
-      const revisionNumber = history.length + 1;
-
-      // Step C: Create RecordRevision
-      const newRevision = await this.revisionRepo.createRevision({
-        entityType: correction.targetEntityType,
-        entityId: correction.targetEntityId,
-        revisionNumber,
-        changeSummary: `Accepted correction: updated ${resolution.fieldLabel}`,
-        previousData: { [correction.targetField]: resolution.currentValue },
-        newData: { [correction.targetField]: correction.proposedValue },
-        sourceId: newSource.id,
-        createdBy: payload.reviewerId,
-      });
-
-      // Step D: Mutate target entity field
-      await (this.targetResolver as CorrectionTargetResolver).applyFieldUpdate(
-        correction.targetEntityType as CorrectionTargetEntityType,
-        correction.targetEntityId,
-        correction.targetField,
-        correction.proposedValue,
-        newRevision.id
-      );
-
-      // Step E: Update correction status to ACCEPTED with resultingRevisionId
-      const updatedCorrection = await this.correctionRepo.reviewCorrection(
+      // 3. ATOMIC DELEGATION TO CONTROLLED PUBLICATION SERVICE
+      // Transition correction to APPROVED state first (Phase 09 invariant)
+      await this.correctionRepo.reviewCorrection(
         correction.id,
         payload.reviewerId,
-        'ACCEPTED',
-        payload.resolutionNotes,
-        newRevision.id
+        'APPROVED' as unknown as CorrectionStatus,
+        payload.resolutionNotes
       );
 
-      // Step F: Record AuditLogEntry
-      await this.auditRepo.recordEntry({
-        actorId: payload.reviewerId,
-        actorRole: 'REVIEWER',
-        action: 'CORRECTION_ACCEPTED',
-        entityType: correction.targetEntityType,
-        entityId: correction.targetEntityId,
-        previousStateRef: resolution.currentRevisionId ?? undefined,
-        newStateRef: newRevision.id,
-        metadata: {
-          correctionId: correction.id,
-          resultingRevisionId: newRevision.id,
-          sourceId: newSource.id,
-          resolutionNotes: payload.resolutionNotes,
+      // ControlledPublicationService executes atomic mutation, provenance, revision, workflow review, audit & notification
+      await this.controlledPubService.executePublication({
+        ingestionType: 'CORRECTION',
+        ingestionItemId: correction.id,
+        reviewerId: payload.reviewerId,
+        verificationOptions: {
+          verificationState: 'MEDIMESH_VERIFIED',
+          sourceType: vs.sourceType as SourceType,
+          sourceOrganization: vs.sourceOrganization.trim(),
+          sourceTitle: vs.sourceTitle?.trim() || 'Verified Documentation Review',
+          sourceUrl: vs.sourceUrl?.trim() || undefined,
+          verificationNotes: vs.verificationNotes?.trim() || payload.resolutionNotes,
         },
       });
 
-      // Step G: Send informational notification to correction owner
-      if (this.notifRepo.createNotification) {
-        await this.notifRepo.createNotification({
-          userId: correction.userId,
-          type: 'CORRECTION_UPDATE',
-          title: 'Correction Accepted',
-          message: `Your reported update for ${resolution.targetTitle} (${resolution.fieldLabel}) has been verified against documented sources and applied.`,
-          relatedEntityType: correction.targetEntityType === 'FACILITY' ? 'FACILITY' : undefined,
-          relatedEntityId: correction.targetEntityId,
-        });
-      }
-
+      const updatedCorrection = await this.correctionRepo.getById(correction.id);
       return updatedCorrection as unknown as CorrectionSubmission;
     }
 

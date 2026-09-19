@@ -75,6 +75,7 @@ export interface ISpecialtyRepository {
 
 export interface IServiceRepository {
   listServices(): Promise<ServiceCapability[]>;
+  getServiceById(id: string): Promise<ServiceCapability | null>;
   findServiceBySlug(slug: string): Promise<ServiceCapability | null>;
   getFacilityServices(facilityId: string): Promise<FacilityServiceRelation[]>;
   linkService(relation: Omit<FacilityServiceRelation, 'id' | 'createdAt' | 'updatedAt'>): Promise<FacilityServiceRelation>;
@@ -116,6 +117,7 @@ export interface ISourceRepository {
   getSourceById(id: string): Promise<SourceProvenance | null>;
   createSource(source: Omit<SourceProvenance, 'id' | 'createdAt' | 'updatedAt'>): Promise<SourceProvenance>;
   updateVerificationState(id: string, state: VerificationState, reviewedBy: string): Promise<SourceProvenance>;
+  listSources?(): Promise<SourceProvenance[]>;
 }
 
 export interface IRevisionRepository {
