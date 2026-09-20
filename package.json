@@ -6,20 +6,24 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --experimental-strip-types --test tests/foundation.test.ts tests/discovery.test.ts tests/data-architecture.test.ts tests/discovery-modules.test.ts tests/user-system.test.ts tests/corrections-trust.test.ts tests/hospital-portal.test.ts tests/admin-research-operations.test.ts tests/controlled-bulk-import.test.ts"
   },
   "dependencies": {
+    "fflate": "0.8.3",
     "next": "16.3.5",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
   "devDependencies": {
+    "@prisma/client": "^6.4.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.3.5",
+    "prisma": "^6.4.1",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
