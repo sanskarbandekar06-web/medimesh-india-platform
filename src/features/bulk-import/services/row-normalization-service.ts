@@ -116,29 +116,62 @@ export class RowNormalizationService {
   }
 
   /**
-   * Standardizes dates into ISO 8601 YYYY-MM-DD format.
+   * Standardizes dates into ISO 8601 YYYY-MM-DD format with strict calendar validation.
    */
-  private static normalizeDate(value: string): string {
-    const trimmed = value.trim();
+  static normalizeDate(value: string | number): string {
+    const trimmed = String(value).trim();
 
     // Already YYYY-MM-DD
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (ymdMatch) {
+      const year = parseInt(ymdMatch[1], 10);
+      const month = parseInt(ymdMatch[2], 10);
+      const day = parseInt(ymdMatch[3], 10);
+      if (month < 1 || month > 12 || day < 1 || day > 31) return trimmed;
+      const utcDate = new Date(Date.UTC(year, month - 1, day));
+      if (
+        utcDate.getUTCFullYear() !== year ||
+        utcDate.getUTCMonth() !== month - 1 ||
+        utcDate.getUTCDate() !== day
+      ) {
+        return trimmed;
+      }
       return trimmed;
     }
 
     // Format DD/MM/YYYY or DD-MM-YYYY
     const dmyMatch = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
     if (dmyMatch) {
-      const day = dmyMatch[1].padStart(2, '0');
-      const month = dmyMatch[2].padStart(2, '0');
-      const year = dmyMatch[3];
-      return `${year}-${month}-${day}`;
+      const day = parseInt(dmyMatch[1], 10);
+      const month = parseInt(dmyMatch[2], 10);
+      const year = parseInt(dmyMatch[3], 10);
+
+      // Inverted month/day (e.g. 12/31/2025) or impossible ranges
+      if (month < 1 || month > 12 || day < 1 || day > 31) {
+        return trimmed;
+      }
+
+      // Check real calendar day validity (e.g. leap years, 31 Feb)
+      const utcDate = new Date(Date.UTC(year, month - 1, day));
+      if (
+        utcDate.getUTCFullYear() !== year ||
+        utcDate.getUTCMonth() !== month - 1 ||
+        utcDate.getUTCDate() !== day
+      ) {
+        return trimmed;
+      }
+
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }
 
-    // Attempt Date parse
-    const parsed = new Date(trimmed);
-    if (!isNaN(parsed.getTime())) {
-      return parsed.toISOString().split('T')[0];
+    // Support Excel numeric serial date (e.g. 45231)
+    const serialNum = Number(trimmed);
+    if (!isNaN(serialNum) && serialNum >= 10000 && serialNum <= 70000 && Number.isInteger(serialNum)) {
+      const utcDays = Math.floor(serialNum - 25569);
+      const date = new Date(utcDays * 86400 * 1000);
+      if (!isNaN(date.getTime())) {
+        return date.toISOString().split('T')[0];
+      }
     }
 
     return trimmed;

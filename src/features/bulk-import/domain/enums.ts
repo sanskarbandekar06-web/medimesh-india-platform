@@ -21,6 +21,7 @@ export type BulkImportStatus =
   | 'UNDER_REVIEW'
   | 'APPROVED'
   | 'PUBLISHED'
+  | 'PARTIALLY_PUBLISHED'
   | 'REJECTED'
   | 'FAILED'
   | 'CANCELLED';

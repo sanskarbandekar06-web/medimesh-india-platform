@@ -31,6 +31,7 @@ import type {
   ReviewBulkImportDTO,
   StagedImportRow,
 } from '../domain/types.ts';
+import type { BulkImportStatus } from '../domain/enums.ts';
 import { ImportSchemaRegistry } from '../domain/schemas.ts';
 import { FileSafetyValidator } from '../parsers/file-safety-validator.ts';
 import { CsvParser } from '../parsers/csv-parser.ts';
@@ -262,6 +263,25 @@ export class BulkImportService implements IImportProcessor {
       }, {});
     const mappingRes = ColumnMapper.resolve(headers, schema, customOverrides);
 
+    // Finding 5: Abort if there are ambiguous column collisions without explicit override
+    if (mappingRes.ambiguousMappings.length > 0) {
+      const errorDetails = `Column Mapping Collision: Multiple source headers resolve to the same canonical target field (${mappingRes.ambiguousMappings.join('; ')}). Please provide custom column mappings to resolve the collision.`;
+      await this.importRepo.updateBatch(batchId, {
+        status: 'FAILED',
+        errorDetails,
+        columnMappings: mappingRes.mappings,
+      });
+      await this.auditRepo.recordEntry({
+        actorId: batch.uploaderId,
+        actorRole: 'RESEARCHER',
+        action: 'IMPORT_VALIDATION_FAILED',
+        entityType: batch.targetEntityType,
+        entityId: batchId,
+        metadata: { error: errorDetails, ambiguousMappings: mappingRes.ambiguousMappings },
+      });
+      throw new Error(errorDetails);
+    }
+
     // Transition state: VALIDATING
     await this.importRepo.updateBatch(batchId, {
       status: 'VALIDATING',
@@ -277,13 +297,17 @@ export class BulkImportService implements IImportProcessor {
       entityId: batchId,
     });
 
-    // 3. Normalization & Row-Level Validation
+    // 3. Normalization & Row-Level Validation (with event-loop yielding)
     const stagedRows: StagedImportRow[] = [];
     let validCount = 0;
     let warningCount = 0;
     let errorCount = 0;
 
-    for (const raw of rawRows) {
+    for (let i = 0; i < rawRows.length; i++) {
+      if (i > 0 && i % 50 === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const raw = rawRows[i];
       const rowId = `row-${batchId}-${raw.rowNumber}`;
       const mapped = ColumnMapper.applyMapping(raw.data, mappingRes.mappings);
       const normalized = RowNormalizationService.normalizeRow(mapped, schema);
@@ -435,7 +459,7 @@ export class BulkImportService implements IImportProcessor {
     batchId: string;
     reviewerId: string;
     verificationOptions: PublicationVerificationOptions;
-  }): Promise<{ batch: BulkImportBatch; publishedRows: number; results: PublicationResult[] }> {
+  }): Promise<{ batch: BulkImportBatch; publishedRows: number; failedRows?: number; results: PublicationResult[] }> {
     const { batchId, reviewerId, verificationOptions } = params;
 
     const batch = await this.importRepo.getBatchById(batchId);
@@ -465,41 +489,80 @@ export class BulkImportService implements IImportProcessor {
     }
 
     const results: PublicationResult[] = [];
+    const publicationErrors: Array<{ rowId: string; rowNumber: number; error: string }> = [];
 
-    // Publish each row via ControlledPublicationService
+    // Publish each row via ControlledPublicationService with independent failure isolation
     for (const row of publishableRows) {
-      const pubResult = await this.controlledPubService.executePublication({
-        ingestionType: 'IMPORT',
-        ingestionItemId: row.id,
-        reviewerId,
-        verificationOptions,
-      });
+      try {
+        const pubResult = await this.controlledPubService.executePublication({
+          ingestionType: 'IMPORT',
+          ingestionItemId: row.id,
+          reviewerId,
+          verificationOptions,
+        });
+        results.push(pubResult);
+      } catch (rowErr) {
+        const errorMsg = rowErr instanceof Error ? rowErr.message : String(rowErr);
+        publicationErrors.push({
+          rowId: row.id,
+          rowNumber: row.sourceRowNumber,
+          error: errorMsg,
+        });
 
-      results.push(pubResult);
+        await this.auditRepo.recordEntry({
+          actorId: reviewerId,
+          actorRole: 'REVIEWER',
+          action: 'IMPORT_ROW_REJECTED',
+          entityType: batch.targetEntityType,
+          entityId: row.id,
+          metadata: {
+            batchId,
+            rowNumber: row.sourceRowNumber,
+            reason: errorMsg,
+          },
+        });
+      }
     }
 
-    // Update batch to PUBLISHED
+    // If all rows failed to publish
+    if (results.length === 0 && publicationErrors.length > 0) {
+      const errorSummary = publicationErrors.map((e) => `Row #${e.rowNumber}: ${e.error}`).join('; ');
+      await this.importRepo.updateBatch(batchId, {
+        publicationErrors,
+        errorDetails: `Publication failed for all rows: ${errorSummary}`,
+      });
+      throw new Error(`Publication Error: All rows failed to publish. ${errorSummary}`);
+    }
+
+    // Determine final batch status: PUBLISHED if 0 failures, PARTIALLY_PUBLISHED if some succeeded and some failed
+    const hasFailures = publicationErrors.length > 0;
+    const finalStatus: BulkImportStatus = hasFailures ? 'PARTIALLY_PUBLISHED' : 'PUBLISHED';
+
     const updatedBatch = await this.importRepo.updateBatch(batchId, {
-      status: 'PUBLISHED',
+      status: finalStatus,
       publishedAt: new Date().toISOString(),
       verificationState: verificationOptions.verificationState,
+      publicationErrors: hasFailures ? publicationErrors : undefined,
     });
 
     await this.auditRepo.recordEntry({
       actorId: reviewerId,
       actorRole: 'REVIEWER',
-      action: 'IMPORT_PUBLISHED',
+      action: hasFailures ? 'IMPORT_ROW_REJECTED' : 'IMPORT_PUBLISHED',
       entityType: batch.targetEntityType,
       entityId: batchId,
       metadata: {
         publishedCount: results.length,
+        failedCount: publicationErrors.length,
         verificationState: verificationOptions.verificationState,
+        publicationErrors: hasFailures ? publicationErrors : undefined,
       },
     });
 
     return {
       batch: updatedBatch,
       publishedRows: results.length,
+      failedRows: publicationErrors.length,
       results,
     };
   }

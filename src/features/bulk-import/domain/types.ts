@@ -128,6 +128,7 @@ export interface BulkImportBatch {
   publishedAt?: string;
   rejectionReason?: string;
   errorDetails?: string;
+  publicationErrors?: Array<{ rowId: string; rowNumber: number; error: string }>;
 }
 
 export interface CreateBulkImportDTO {

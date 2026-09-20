@@ -19,25 +19,45 @@ import type {
 } from '../domain/types.ts';
 import type { ImportMode, RowValidationStatus } from '../domain/enums.ts';
 
-const PROHIBITED_KEYWORDS = [
+const PROHIBITED_SUPERLATIVES = [
+  '#1 hospital',
+  '#1 clinic',
+  'best hospital',
+  'best clinic',
+  'top hospital',
+  'top clinic',
+  'star score',
+  'quality score',
+  'recommendation score',
+  'superlative',
+  'guaranteed cure',
+  '100% cure',
+];
+
+const PROHIBITED_PATIENT_PHI_KEYWORDS = [
+  'patient record',
+  'patient history',
+  'patient name',
+  'patient id',
+  'patient aadhaar',
+  'treatment advice',
+  'diagnosed with',
+  'patient diagnosis',
+  'prescription fee',
+  'prescription drugs',
+  'prescribed medicine',
+  'prescribed for patient',
+  'prescribed to',
+  'aadhaar',
+];
+
+const STRICT_CLINICAL_TERMS = [
   'diagnosis',
   'diagnosed',
   'prescription',
   'prescribed',
-  'treatment advice',
-  'patient record',
   'chemo',
   'carcinoma',
-  'aadhaar',
-  'rating',
-  'ranking',
-  'best hospital',
-  'top hospital',
-  'star score',
-  'quality score',
-  'recommendation',
-  'superlative',
-  '#1 hospital',
 ];
 
 export class BulkImportValidator {
@@ -82,7 +102,7 @@ export class BulkImportValidator {
       const isHealthClinicalOrProhibited =
         isProhibitedField(key) ||
         fieldWords.some((w) =>
-          ['diagnosis', 'prescription', 'patient', 'rating', 'ranking', 'score', 'outcome', 'notes'].includes(w)
+          ['diagnosis', 'prescription', 'patient', 'rating', 'ranking', 'score', 'outcome'].includes(w)
         );
 
       if (isHealthClinicalOrProhibited && !allowedFields.has(key)) {
@@ -112,14 +132,64 @@ export class BulkImportValidator {
     for (const [key, val] of Object.entries(normalizedData)) {
       if (typeof val === 'string') {
         const lower = val.toLowerCase();
-        for (const kw of PROHIBITED_KEYWORDS) {
+
+        // Check global superlatives
+        for (const kw of PROHIBITED_SUPERLATIVES) {
           if (lower.includes(kw)) {
             issues.push({
               rowNumber,
               field: key,
               severity: 'ERROR',
               ruleId: 'CONTENT_SAFETY_VIOLATION',
-              message: `Field '${key}' contains prohibited clinical or promotional superlative terminology ('${kw}').`,
+              message: `Field '${key}' contains prohibited promotional superlative claim ('${kw}').`,
+              originalValue: rawValues[key],
+              normalizedValue: val,
+            });
+          }
+        }
+
+        // Check patient PHI / treatment advice
+        for (const kw of PROHIBITED_PATIENT_PHI_KEYWORDS) {
+          if (lower.includes(kw)) {
+            issues.push({
+              rowNumber,
+              field: key,
+              severity: 'ERROR',
+              ruleId: 'CONTENT_SAFETY_VIOLATION',
+              message: `Field '${key}' contains prohibited patient record or clinical outcome terminology ('${kw}').`,
+              originalValue: rawValues[key],
+              normalizedValue: val,
+            });
+          }
+        }
+
+        // Strict clinical terms (diagnosis, prescription):
+        // In SERVICE schema, legitimate capability/department names (e.g. "Chemotherapy Day Care", "Carcinoma Screening") are permitted.
+        // But patient-level diagnosis or prescription text is blocked everywhere.
+        if (schema.targetEntityType !== 'SERVICE') {
+          for (const kw of STRICT_CLINICAL_TERMS) {
+            if (new RegExp(`\\b${kw}\\b`, 'i').test(lower)) {
+              issues.push({
+                rowNumber,
+                field: key,
+                severity: 'ERROR',
+                ruleId: 'CONTENT_SAFETY_VIOLATION',
+                message: `Field '${key}' contains prohibited diagnostic or prescription terminology ('${kw}').`,
+                originalValue: rawValues[key],
+                normalizedValue: val,
+              });
+            }
+          }
+        } else {
+          // Inside SERVICE, check for patient-level diagnoses or prescription phrases
+          const patientDiagnosisRegex = /\b(diagnos(is|ed)\s+(with|of\s+patient)|prescription\s+(for|to|dosage)|patient\s+record)\b/i;
+          if (patientDiagnosisRegex.test(lower)) {
+            issues.push({
+              rowNumber,
+              field: key,
+              severity: 'ERROR',
+              ruleId: 'CONTENT_SAFETY_VIOLATION',
+              message: `Field '${key}' contains prohibited patient-level diagnostic or prescription content.`,
               originalValue: rawValues[key],
               normalizedValue: val,
             });
@@ -170,13 +240,19 @@ export class BulkImportValidator {
           });
         }
       } else if (colDef.type === 'date') {
-        if (typeof val === 'string' && !/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+        let isDateValid = false;
+        if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+          const [y, m, d] = val.split('-').map((n) => parseInt(n, 10));
+          const dt = new Date(Date.UTC(y, m - 1, d));
+          isDateValid = dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+        }
+        if (!isDateValid) {
           issues.push({
             rowNumber,
             field,
-            severity: 'WARNING',
-            ruleId: 'DATE_FORMAT_WARNING',
-            message: `Field '${colDef.label}' is not in standard ISO YYYY-MM-DD format ('${val}').`,
+            severity: 'ERROR',
+            ruleId: 'INVALID_DATE_VALUE',
+            message: `Field '${colDef.label}' requires a valid calendar date in ISO YYYY-MM-DD format, but received '${String(val)}'.`,
             originalValue: rawValues[field],
             normalizedValue: val,
           });
@@ -202,23 +278,25 @@ export class BulkImportValidator {
       }
     }
 
-    // 6. UPDATE Mode Validation
+    // 6. UPDATE Mode Validation & Target Entity Resolution
     let targetEntityId: string | null = null;
-    if (mode === 'UPDATE') {
+    if (mode === 'UPDATE' || schema.targetEntityType === 'HOSPITAL_PROFILE') {
       targetEntityId =
         (normalizedData.targetEntityId as string) ||
-        (normalizedData.id as string) ||
         (normalizedData.facilityId as string) ||
+        (normalizedData.id as string) ||
         null;
 
       if (!targetEntityId) {
         issues.push({
           rowNumber,
-          field: 'targetEntityId',
+          field: schema.targetEntityType === 'HOSPITAL_PROFILE' ? 'facilityId' : 'targetEntityId',
           severity: 'ERROR',
           ruleId: 'UPDATE_TARGET_MISSING',
-          message: "UPDATE import requires a target entity identifier ('targetEntityId' or 'facilityId').",
-          originalValue: rawValues.targetEntityId,
+          message: schema.targetEntityType === 'HOSPITAL_PROFILE'
+            ? "Hospital Profile import requires a target 'facilityId'."
+            : "UPDATE import requires a target entity identifier ('targetEntityId' or 'facilityId').",
+          originalValue: rawValues.facilityId ?? rawValues.targetEntityId,
         });
       }
     }

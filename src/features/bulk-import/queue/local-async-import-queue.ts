@@ -84,6 +84,7 @@ export class LocalImportWorker implements IImportWorker {
   private queue: LocalAsyncImportQueue;
   private processor: IImportProcessor | null = null;
   private running = false;
+  private loopTimer: NodeJS.Timeout | null = null;
 
   constructor(queue: LocalAsyncImportQueue) {
     this.queue = queue;
@@ -94,15 +95,46 @@ export class LocalImportWorker implements IImportWorker {
   }
 
   start(): void {
+    if (this.running) return;
     this.running = true;
+    this.scheduleNext();
   }
 
   stop(): void {
     this.running = false;
+    if (this.loopTimer) {
+      clearTimeout(this.loopTimer);
+      this.loopTimer = null;
+    }
   }
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  private scheduleNext(): void {
+    if (!this.running) return;
+    this.loopTimer = setTimeout(async () => {
+      if (!this.running) return;
+      try {
+        await this.processNext();
+      } finally {
+        if (this.running) {
+          this.scheduleNext();
+        }
+      }
+    }, 25);
+  }
+
+  /**
+   * Drains all queued jobs asynchronously.
+   */
+  async drain(): Promise<number> {
+    let processed = 0;
+    while (await this.processNext()) {
+      processed++;
+    }
+    return processed;
   }
 
   /**

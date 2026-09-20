@@ -95,7 +95,7 @@ export class StagingPayloadValidator {
           ruleId: 'FIELD_PROHIBITED',
           code: 'PROHIBITED_HEALTH_CONTENT',
         });
-      } else if (!allowed.includes(key)) {
+      } else if (!allowed.includes(key) && !(targetEntityType === 'TARIFF' && key === 'standardRateInr')) {
         issues.push({
           field: key,
           message: `Field '${key}' is not whitelisted for target '${targetEntityType}'.`,
@@ -160,10 +160,11 @@ export class StagingPayloadValidator {
             ruleId: 'CREATE_REQUIRED_FIELD_MISSING',
           });
         }
-        if (stagedData.standardRateInr === undefined || typeof stagedData.standardRateInr !== 'number') {
+        const rate = stagedData.amount !== undefined ? stagedData.amount : stagedData.standardRateInr;
+        if (rate === undefined || typeof rate !== 'number' || isNaN(rate)) {
           issues.push({
-            field: 'standardRateInr',
-            message: "Tariff creation requires a numeric 'standardRateInr'.",
+            field: 'amount',
+            message: "Tariff creation requires a numeric 'amount'.",
             severity: 'ERROR',
             ruleId: 'CREATE_REQUIRED_FIELD_MISSING',
           });
@@ -188,6 +189,10 @@ export class StagingPayloadValidator {
       } else {
         normalized[key] = value;
       }
+    }
+    if (normalized.standardRateInr !== undefined && normalized.amount === undefined) {
+      normalized.amount = normalized.standardRateInr;
+      delete normalized.standardRateInr;
     }
     return normalized;
   }

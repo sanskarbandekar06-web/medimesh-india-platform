@@ -256,7 +256,7 @@ export const SERVICE_IMPORT_SCHEMA: ImportSchema = {
       label: 'Service Category',
       description: 'High-level medical department or grouping',
       type: 'string',
-      required: false,
+      required: true,
       aliases: ['department', 'category', 'specialty'],
     },
     {
@@ -306,7 +306,7 @@ export const TARIFF_IMPORT_SCHEMA: ImportSchema = {
       label: 'Tariff Unit',
       description: 'Billing basis (e.g. PER_SESSION, PER_DAY, PACKAGE)',
       type: 'string',
-      required: false,
+      required: true,
       aliases: ['billing_unit', 'per', 'billing_type'],
     },
     {

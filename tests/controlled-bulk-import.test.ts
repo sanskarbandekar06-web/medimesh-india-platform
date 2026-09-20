@@ -147,6 +147,55 @@ function createMockXlsxArchive(options: {
   return zipSync(files);
 }
 
+// Helper to create an in-memory sparse XLSX archive with non-contiguous columns
+function createSparseMockXlsxArchive(options: {
+  sheetName?: string;
+  headerCells: Array<{ col: string; value: string }>;
+  dataRows: Array<Array<{ col: string; value: string }>>;
+}): Uint8Array {
+  const primarySheet = options.sheetName || 'Clinics';
+  const sheetsXml = `<sheet name="${primarySheet}" sheetId="1" r:id="rId1"/>`;
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetsXml}</sheets></workbook>`;
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`;
+
+  const stringPool: string[] = [];
+  const stringIndexMap = new Map<string, number>();
+  const addString = (s: string): number => {
+    if (stringIndexMap.has(s)) return stringIndexMap.get(s)!;
+    const idx = stringPool.length;
+    stringPool.push(s);
+    stringIndexMap.set(s, idx);
+    return idx;
+  };
+
+  let sheetRowsXml = `<row r="1">`;
+  for (const h of options.headerCells) {
+    const sIdx = addString(h.value);
+    sheetRowsXml += `<c r="${h.col}1" t="s"><v>${sIdx}</v></c>`;
+  }
+  sheetRowsXml += `</row>`;
+
+  options.dataRows.forEach((rowCells, rowIdx) => {
+    const rNum = rowIdx + 2;
+    sheetRowsXml += `<row r="${rNum}">`;
+    for (const cell of rowCells) {
+      const sIdx = addString(cell.value);
+      sheetRowsXml += `<c r="${cell.col}${rNum}" t="s"><v>${sIdx}</v></c>`;
+    }
+    sheetRowsXml += `</row>`;
+  });
+
+  const sheet1Xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRowsXml}</sheetData></worksheet>`;
+  const sharedStringsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${stringPool.length}" uniqueCount="${stringPool.length}">${stringPool.map((s) => `<si><t>${s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</t></si>`).join('')}</sst>`;
+
+  return zipSync({
+    'xl/workbook.xml': strToU8(workbookXml),
+    'xl/_rels/workbook.xml.rels': strToU8(relsXml),
+    'xl/sharedStrings.xml': strToU8(sharedStringsXml),
+    'xl/worksheets/sheet1.xml': strToU8(sheet1Xml),
+  });
+}
+
 describe('MEDIMESH Phase 10 — Controlled Bulk Import Tests', () => {
   let dataRepo: SyntheticRepository;
   let importStore: SyntheticImportStore;
@@ -948,4 +997,831 @@ describe('MEDIMESH Phase 10 — Controlled Bulk Import Tests', () => {
       );
     });
   });
+
+  // =========================================================================
+  // 13. Adversarial Review Remediations & High-Value Regression Suite
+  // =========================================================================
+  describe('13. Adversarial Review Remediations & Regression Suite', () => {
+    // -----------------------------------------------------------------------
+    // Finding 1 & Test 1: TARIFF Publication Contract & Normalization
+    // -----------------------------------------------------------------------
+    it('F1 & T1: should successfully publish TARIFF CREATE import using canonical amount', async () => {
+      const now = new Date().toISOString();
+      const batch = await importRepo.createBatch({
+        id: 'batch-f1-tariff-amount',
+        batchName: 'Tariff Canonical Import',
+        targetEntityType: 'TARIFF',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'tariffs.csv',
+          sanitizedFilename: 'tariffs.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 300,
+          checksumSha256: 'hash-f1-01',
+          uploadedAt: now,
+        },
+        schemaVersion: '1.0',
+        status: 'APPROVED',
+        mode: 'CREATE',
+        columnMappings: [],
+        counts: { totalRows: 1, validRows: 1, warningRows: 0, errorRows: 0, duplicateRows: 0, skippedRows: 0 },
+        uploaderId: 'user-ops-researcher-001',
+        reviewerId: 'user-ops-reviewer-001',
+        sourceCitation: 'Karnataka Health Gazette 2026',
+        sourceType: 'GOVERNMENT_PUBLICATION',
+        verificationState: 'FACILITY_REPORTED',
+        dataOrigin: 'SYNTHETIC_DEMO',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const stagedRow = {
+        id: 'row-f1-tariff-001',
+        batchId: batch.id,
+        sourceRowNumber: 2,
+        rawData: { facilityId: 'kims-hubballi', serviceId: 'svc-001', amount: '850', unit: 'per consultation' },
+        normalizedData: { facilityId: 'kims-hubballi', serviceId: 'svc-001', amount: 850, unit: 'per consultation' },
+        validationStatus: 'VALID' as const,
+        issues: [],
+        mode: 'CREATE' as const,
+      };
+      await importRepo.saveStagedRows([stagedRow]);
+
+      const pubResult = await bulkImportService.publishApprovedBatch({
+        batchId: batch.id,
+        reviewerId: 'user-ops-reviewer-001',
+        verificationOptions: {
+          verificationState: 'FACILITY_REPORTED',
+          sourceType: 'GOVERNMENT_PUBLICATION',
+          sourceOrganization: 'Karnataka Health Dept',
+          sourceTitle: 'Karnataka Health Gazette 2026',
+        },
+      });
+
+      assert.strictEqual(pubResult.publishedRows, 1);
+      assert.strictEqual(pubResult.batch.status, 'PUBLISHED');
+
+      const tariffs = await dataRepo.listAllTariffs({ includeExpired: true });
+      const publishedTariff = tariffs.find((t) => t.facilityId === 'kims-hubballi' && t.amount === 850);
+      assert.ok(publishedTariff, 'Tariff with amount 850 must be created in repository');
+      assert.strictEqual(publishedTariff.unit, 'per consultation');
+    });
+
+    it('F1: should normalize supported alias standardRateInr to canonical amount and publish', async () => {
+      const now = new Date().toISOString();
+      const batch = await importRepo.createBatch({
+        id: 'batch-f1-tariff-alias',
+        batchName: 'Tariff Alias Import',
+        targetEntityType: 'TARIFF',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'tariffs_alias.csv',
+          sanitizedFilename: 'tariffs_alias.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 300,
+          checksumSha256: 'hash-f1-02',
+          uploadedAt: now,
+        },
+        schemaVersion: '1.0',
+        status: 'APPROVED',
+        mode: 'CREATE',
+        columnMappings: [],
+        counts: { totalRows: 1, validRows: 1, warningRows: 0, errorRows: 0, duplicateRows: 0, skippedRows: 0 },
+        uploaderId: 'user-ops-researcher-001',
+        reviewerId: 'user-ops-reviewer-001',
+        sourceCitation: 'Govt Circular 2026',
+        sourceType: 'GOVERNMENT_PUBLICATION',
+        verificationState: 'FACILITY_REPORTED',
+        dataOrigin: 'SYNTHETIC_DEMO',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const stagedRow = {
+        id: 'row-f1-tariff-002',
+        batchId: batch.id,
+        sourceRowNumber: 2,
+        rawData: { facilityId: 'kims-hubballi', serviceId: 'svc-002', standardRateInr: '1250', unit: 'per procedure' },
+        normalizedData: { facilityId: 'kims-hubballi', serviceId: 'svc-002', standardRateInr: 1250, unit: 'per procedure' },
+        validationStatus: 'VALID' as const,
+        issues: [],
+        mode: 'CREATE' as const,
+      };
+      await importRepo.saveStagedRows([stagedRow]);
+
+      const pubResult = await bulkImportService.publishApprovedBatch({
+        batchId: batch.id,
+        reviewerId: 'user-ops-reviewer-001',
+        verificationOptions: {
+          verificationState: 'FACILITY_REPORTED',
+          sourceType: 'GOVERNMENT_PUBLICATION',
+          sourceOrganization: 'Govt Org',
+          sourceTitle: 'Govt Circular 2026',
+        },
+      });
+
+      assert.strictEqual(pubResult.publishedRows, 1);
+      assert.strictEqual(pubResult.batch.status, 'PUBLISHED');
+
+      const tariffs = await dataRepo.listAllTariffs({ includeExpired: true });
+      const publishedTariff = tariffs.find((t) => t.facilityId === 'kims-hubballi' && t.amount === 1250);
+      assert.ok(publishedTariff, 'Tariff must normalize standardRateInr to canonical amount 1250');
+    });
+
+    it('F1: should reject missing amount or non-whitelisted tariff fields during validation', () => {
+      // Missing amount
+      const rowMissingAmount = BulkImportValidator.validateRow({
+        rowNumber: 2,
+        normalizedData: {
+          facilityId: 'kims-hubballi',
+          serviceId: 'svc-001',
+          unit: 'per consultation',
+        },
+        schema: TARIFF_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f1-val',
+        rowId: 'row-val-01',
+      });
+      assert.strictEqual(rowMissingAmount.validationStatus, 'INVALID');
+      assert.ok(rowMissingAmount.issues.some((i) => i.field === 'amount'));
+
+      // Prohibited clinical/sensitive field
+      const rowNonWhitelisted = BulkImportValidator.validateRow({
+        rowNumber: 3,
+        normalizedData: {
+          facilityId: 'hosp-001',
+          serviceId: 'svc-001',
+          amount: 500,
+          patientDiagnosis: 'Hypertension',
+        },
+        schema: TARIFF_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f1-val',
+        rowId: 'row-val-02',
+      });
+      assert.strictEqual(rowNonWhitelisted.validationStatus, 'INVALID');
+      assert.ok(rowNonWhitelisted.issues.some((i) => i.ruleId === 'PROHIBITED_FIELD_DETECTED'));
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 2 & Test 2: HOSPITAL_PROFILE facilityId Whitelist Conflict
+    // -----------------------------------------------------------------------
+    it('F2 & T2: should successfully publish HOSPITAL_PROFILE UPDATE without passing facilityId into adapter whitelist', async () => {
+      const facilityId = 'hosp-001';
+      const initialProfile = await dataRepo.getProfileByFacilityId(facilityId);
+      assert.ok(initialProfile, 'Seeded hospital profile must exist');
+
+      const now = new Date().toISOString();
+      const batch = await importRepo.createBatch({
+        id: 'batch-f2-hosp-prof',
+        batchName: 'Hospital Profile Update Import',
+        targetEntityType: 'HOSPITAL_PROFILE',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'hospital_profiles.csv',
+          sanitizedFilename: 'hospital_profiles.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 400,
+          checksumSha256: 'hash-f2-01',
+          uploadedAt: now,
+        },
+        schemaVersion: '1.0',
+        status: 'APPROVED',
+        mode: 'UPDATE',
+        columnMappings: [],
+        counts: { totalRows: 1, validRows: 1, warningRows: 0, errorRows: 0, duplicateRows: 0, skippedRows: 0 },
+        uploaderId: 'user-ops-researcher-001',
+        reviewerId: 'user-ops-reviewer-001',
+        sourceCitation: 'Annual Hospital Survey 2026',
+        sourceType: 'FACILITY_REPORTED',
+        verificationState: 'FACILITY_REPORTED',
+        dataOrigin: 'SYNTHETIC_DEMO',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const stagedRow = {
+        id: 'row-f2-prof-001',
+        batchId: batch.id,
+        sourceRowNumber: 2,
+        rawData: {
+          facilityId,
+          hospitalType: 'TERTIARY_REFERRAL',
+          bedCapacityTotal: '650',
+          icuBedCapacity: '80',
+        },
+        normalizedData: {
+          facilityId,
+          hospitalType: 'TERTIARY_REFERRAL',
+          bedCapacityTotal: 650,
+          icuBedCapacity: 80,
+        },
+        validationStatus: 'VALID' as const,
+        issues: [],
+        mode: 'UPDATE' as const,
+        targetEntityId: facilityId,
+      };
+      await importRepo.saveStagedRows([stagedRow]);
+
+      const pubResult = await bulkImportService.publishApprovedBatch({
+        batchId: batch.id,
+        reviewerId: 'user-ops-reviewer-001',
+        verificationOptions: {
+          verificationState: 'FACILITY_REPORTED',
+          sourceType: 'FACILITY_REPORTED',
+          sourceOrganization: 'Hospital Board',
+          sourceTitle: 'Annual Hospital Survey 2026',
+        },
+      });
+
+      assert.strictEqual(pubResult.publishedRows, 1);
+      assert.strictEqual(pubResult.batch.status, 'PUBLISHED');
+
+      const updatedProfile = await dataRepo.getProfileByFacilityId(facilityId);
+      assert.ok(updatedProfile);
+      assert.strictEqual(updatedProfile.bedCapacityTotal, 650);
+      assert.strictEqual(updatedProfile.icuBedCapacity, 80);
+      assert.strictEqual(updatedProfile.hospitalType, 'TERTIARY_REFERRAL');
+    });
+
+    // -----------------------------------------------------------------------
+    // Test 3: SERVICE CREATE End-to-End Publication
+    // -----------------------------------------------------------------------
+    it('T3: should successfully publish SERVICE CREATE end-to-end', async () => {
+      const now = new Date().toISOString();
+      const batch = await importRepo.createBatch({
+        id: 'batch-t3-service',
+        batchName: 'Service Capability Import',
+        targetEntityType: 'SERVICE',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'services.csv',
+          sanitizedFilename: 'services.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 300,
+          checksumSha256: 'hash-t3-01',
+          uploadedAt: now,
+        },
+        schemaVersion: '1.0',
+        status: 'APPROVED',
+        mode: 'CREATE',
+        columnMappings: [],
+        counts: { totalRows: 1, validRows: 1, warningRows: 0, errorRows: 0, duplicateRows: 0, skippedRows: 0 },
+        uploaderId: 'user-ops-researcher-001',
+        reviewerId: 'user-ops-reviewer-001',
+        sourceCitation: 'Clinical Services Registry 2026',
+        sourceType: 'GOVERNMENT_PUBLICATION',
+        verificationState: 'FACILITY_REPORTED',
+        dataOrigin: 'SYNTHETIC_DEMO',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const stagedRow = {
+        id: 'row-t3-srv-001',
+        batchId: batch.id,
+        sourceRowNumber: 2,
+        rawData: {
+          name: 'Advanced Interventional Cardiology',
+          category: 'CARDIOLOGY',
+          description: 'Catheter-based structural heart interventions and stenting.',
+        },
+        normalizedData: {
+          name: 'Advanced Interventional Cardiology',
+          category: 'CARDIOLOGY',
+          description: 'Catheter-based structural heart interventions and stenting.',
+        },
+        validationStatus: 'VALID' as const,
+        issues: [],
+        mode: 'CREATE' as const,
+      };
+      await importRepo.saveStagedRows([stagedRow]);
+
+      const pubResult = await bulkImportService.publishApprovedBatch({
+        batchId: batch.id,
+        reviewerId: 'user-ops-reviewer-001',
+        verificationOptions: {
+          verificationState: 'FACILITY_REPORTED',
+          sourceType: 'GOVERNMENT_PUBLICATION',
+          sourceOrganization: 'National Health Board',
+          sourceTitle: 'Clinical Services Registry 2026',
+        },
+      });
+
+      assert.strictEqual(pubResult.publishedRows, 1);
+      assert.strictEqual(pubResult.batch.status, 'PUBLISHED');
+
+      const allServices = await dataRepo.listServices();
+      const publishedService = allServices.find((s) => s.name === 'Advanced Interventional Cardiology');
+      assert.ok(publishedService, 'Service must be created in repository');
+      assert.strictEqual(publishedService.category, 'CARDIOLOGY');
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 3 & Test 4: XLSX Sparse/Offset Column Misalignment
+    // -----------------------------------------------------------------------
+    it('F3 & T4: should accurately parse sparse/offset XLSX columns when column A is blank and headers are in B and D', () => {
+      // Col A is empty. Col B is hospital_name, Col C is empty, Col D is facility_type
+      const sparseArchive = createSparseMockXlsxArchive({
+        sheetName: 'Clinics',
+        headerCells: [
+          { col: 'B', value: 'hospital_name' },
+          { col: 'D', value: 'facility_type' },
+        ],
+        dataRows: [
+          [
+            { col: 'B', value: 'Hubballi Community Hospital' },
+            { col: 'D', value: 'HOSPITAL' },
+          ],
+          [
+            { col: 'B', value: 'Belagavi Specialty Clinic' },
+            { col: 'D', value: 'CLINIC' },
+          ],
+        ],
+      });
+
+      const parsed = XlsxParser.parse(sparseArchive, 'Clinics');
+
+      assert.deepStrictEqual(parsed.headers, ['hospital_name', 'facility_type']);
+      assert.strictEqual(parsed.rows.length, 2);
+
+      // Verify row 1 reads physical column B and D accurately without offset drift into A
+      assert.strictEqual(parsed.rows[0].data['hospital_name'], 'Hubballi Community Hospital');
+      assert.strictEqual(parsed.rows[0].data['facility_type'], 'HOSPITAL');
+
+      // Verify row 2
+      assert.strictEqual(parsed.rows[1].data['hospital_name'], 'Belagavi Specialty Clinic');
+      assert.strictEqual(parsed.rows[1].data['facility_type'], 'CLINIC');
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 5 & Test 5: Column Mapping Collision Detection
+    // -----------------------------------------------------------------------
+    it('F5 & T5: should detect and reject column alias collisions that map to the same canonical field', async () => {
+      // Both 'hospital_name' and 'facility_name' alias to canonical 'name' in FACILITY_IMPORT_SCHEMA
+      const fileHeaders = ['hospital_name', 'facility_name', 'category', 'city'];
+      const mappingRes = ColumnMapper.resolve(fileHeaders, FACILITY_IMPORT_SCHEMA);
+
+      assert.strictEqual(mappingRes.ambiguousMappings.length, 1);
+      assert.ok(mappingRes.ambiguousMappings[0].includes("'name' is mapped to multiple source headers"));
+
+      // Attempting to process batch with colliding columns must fail immediately with actionable error
+      const collisionCsv = 'hospital_name,facility_name,category,city\nHospital A,Hospital B,HOSPITAL,Bengaluru\n';
+      const now = new Date().toISOString();
+      const collidingBatch = await bulkImportService.createBatch({
+        batchName: 'Collision Test Batch',
+        targetEntityType: 'FACILITY',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'collision.csv',
+          sanitizedFilename: 'collision.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 100,
+          checksumSha256: 'hash-col-01',
+          uploadedAt: now,
+        },
+        fileContent: Buffer.from(collisionCsv),
+        uploaderId: 'user-ops-researcher-001',
+        sourceCitation: 'Test Citation',
+        mode: 'CREATE',
+      });
+
+      await assert.rejects(
+        bulkImportService.processBatch(collidingBatch.id, collisionCsv),
+        /Column Mapping Collision/
+      );
+
+      // Explicit custom mappings resolve the collision cleanly
+      const resolvedBatch = await bulkImportService.createBatch({
+        batchName: 'Resolved Collision Batch',
+        targetEntityType: 'FACILITY',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'collision_resolved.csv',
+          sanitizedFilename: 'collision_resolved.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 100,
+          checksumSha256: 'hash-col-02',
+          uploadedAt: now,
+        },
+        fileContent: Buffer.from(collisionCsv),
+        uploaderId: 'user-ops-researcher-001',
+        sourceCitation: 'Test Citation',
+        mode: 'CREATE',
+        customColumnMappings: {
+          hospital_name: 'name',
+          facility_name: 'notes',
+          category: 'category',
+          city: 'location.city',
+        },
+      });
+
+      await bulkImportService.processBatch(resolvedBatch.id, collisionCsv);
+      const stagedBatch = await importRepo.getBatchById(resolvedBatch.id);
+      assert.ok(stagedBatch);
+      assert.strictEqual(stagedBatch.status, 'STAGED');
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 6 & Test 6: Clinical Safety Contextual Validation (Oncology Support)
+    // -----------------------------------------------------------------------
+    it('F6 & T6: should allow legitimate oncology services/departments while rejecting patient-level PHI and diagnoses', () => {
+      // 1. Legitimate oncology service name -> VALID
+      const rowValidOncology = BulkImportValidator.validateRow({
+        rowNumber: 2,
+        normalizedData: {
+          name: 'Chemotherapy Day Care',
+          category: 'ONCOLOGY',
+          description: 'Outpatient intravenous chemotherapy infusion and monitoring.',
+        },
+        schema: SERVICE_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f6',
+        rowId: 'row-f6-01',
+      });
+      assert.strictEqual(rowValidOncology.validationStatus, 'VALID');
+      assert.strictEqual(rowValidOncology.issues.length, 0);
+
+      // 2. Legitimate oncology clinic -> VALID
+      const rowValidCarcinoma = BulkImportValidator.validateRow({
+        rowNumber: 3,
+        normalizedData: {
+          name: 'Oncology Carcinoma Clinic',
+          category: 'ONCOLOGY',
+          description: 'Specialist multidisciplinary consultation for solid tumors.',
+        },
+        schema: SERVICE_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f6',
+        rowId: 'row-f6-02',
+      });
+      assert.strictEqual(rowValidCarcinoma.validationStatus, 'VALID');
+      assert.strictEqual(rowValidCarcinoma.issues.length, 0);
+
+      // 3. Patient-level diagnostic phrase in SERVICE -> REJECTED
+      const rowPatientDiag = BulkImportValidator.validateRow({
+        rowNumber: 4,
+        normalizedData: {
+          name: 'Inpatient Oncology Ward',
+          category: 'ONCOLOGY',
+          description: 'Patient diagnosed with metastatic carcinoma undergoing active protocol.',
+        },
+        schema: SERVICE_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f6',
+        rowId: 'row-f6-03',
+      });
+      assert.strictEqual(rowPatientDiag.validationStatus, 'INVALID');
+      assert.ok(rowPatientDiag.issues.some((i) => i.ruleId === 'CONTENT_SAFETY_VIOLATION'));
+
+      // 4. Prescription/PHI phrase in SERVICE -> REJECTED
+      const rowPrescription = BulkImportValidator.validateRow({
+        rowNumber: 5,
+        normalizedData: {
+          name: 'Chemo Infusion Desk',
+          category: 'ONCOLOGY',
+          description: 'Prescription for cisplatin dosage 50mg per patient chart.',
+        },
+        schema: SERVICE_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f6',
+        rowId: 'row-f6-04',
+      });
+      assert.strictEqual(rowPrescription.validationStatus, 'INVALID');
+      assert.ok(rowPrescription.issues.some((i) => i.ruleId === 'CONTENT_SAFETY_VIOLATION'));
+
+      // 5. Promotional superlative claim -> REJECTED
+      const rowSuperlative = BulkImportValidator.validateRow({
+        rowNumber: 6,
+        normalizedData: {
+          name: 'Premier Cancer Institute',
+          category: 'ONCOLOGY',
+          description: 'Ranked #1 hospital in India with 100% cure rate guarantee.',
+        },
+        schema: SERVICE_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f6',
+        rowId: 'row-f6-05',
+      });
+      assert.strictEqual(rowSuperlative.validationStatus, 'INVALID');
+      assert.ok(rowSuperlative.issues.some((i) => i.ruleId === 'CONTENT_SAFETY_VIOLATION'));
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 7 & Test 7: Partial Publication Failure & Structured Accounting
+    // -----------------------------------------------------------------------
+    it('F7 & T7: should isolate row-level publication failures, report PARTIALLY_PUBLISHED, and record error accounting', async () => {
+      const now = new Date().toISOString();
+      const batch = await importRepo.createBatch({
+        id: 'batch-f7-partial',
+        batchName: 'Partial Publication Test Batch',
+        targetEntityType: 'FACILITY',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'facilities_partial.csv',
+          sanitizedFilename: 'facilities_partial.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 500,
+          checksumSha256: 'hash-f7-01',
+          uploadedAt: now,
+        },
+        schemaVersion: '1.0',
+        status: 'APPROVED',
+        mode: 'CREATE',
+        columnMappings: [],
+        counts: { totalRows: 3, validRows: 3, warningRows: 0, errorRows: 0, duplicateRows: 0, skippedRows: 0 },
+        uploaderId: 'user-ops-researcher-001',
+        reviewerId: 'user-ops-reviewer-001',
+        sourceCitation: 'Public Health Registry 2026',
+        sourceType: 'GOVERNMENT_PUBLICATION',
+        verificationState: 'FACILITY_REPORTED',
+        dataOrigin: 'SYNTHETIC_DEMO',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      // Row 1: Valid Facility
+      const row1 = {
+        id: 'row-f7-001',
+        batchId: batch.id,
+        sourceRowNumber: 2,
+        rawData: { facility_name: 'Hubballi Health Center', category: 'CLINIC', city: 'Hubballi' },
+        normalizedData: { name: 'Hubballi Health Center', category: 'CLINIC', 'location.city': 'Hubballi' },
+        validationStatus: 'VALID' as const,
+        issues: [],
+        mode: 'CREATE' as const,
+      };
+
+      // Row 2: Invalid Data that triggers publication adapter validation failure (missing name and invalid category)
+      const row2 = {
+        id: 'row-f7-002',
+        batchId: batch.id,
+        sourceRowNumber: 3,
+        rawData: { facility_name: '', category: '', city: 'Dharwad' },
+        normalizedData: { name: '', category: '', 'location.city': 'Dharwad' },
+        validationStatus: 'VALID' as const, // approved in review despite flaw
+        issues: [],
+        mode: 'CREATE' as const,
+      };
+
+      // Row 3: Valid Facility
+      const row3 = {
+        id: 'row-f7-003',
+        batchId: batch.id,
+        sourceRowNumber: 4,
+        rawData: { facility_name: 'Belagavi Community Clinic', category: 'CLINIC', city: 'Belagavi' },
+        normalizedData: { name: 'Belagavi Community Clinic', category: 'CLINIC', 'location.city': 'Belagavi' },
+        validationStatus: 'VALID' as const,
+        issues: [],
+        mode: 'CREATE' as const,
+      };
+
+      await importRepo.saveStagedRows([row1, row2, row3]);
+
+      const pubResult = await bulkImportService.publishApprovedBatch({
+        batchId: batch.id,
+        reviewerId: 'user-ops-reviewer-001',
+        verificationOptions: {
+          verificationState: 'FACILITY_REPORTED',
+          sourceType: 'GOVERNMENT_PUBLICATION',
+          sourceOrganization: 'Health Authority',
+          sourceTitle: 'Public Health Registry 2026',
+        },
+      });
+
+      // Verify outcomes: 2 published, 1 failed, status PARTIALLY_PUBLISHED
+      assert.strictEqual(pubResult.publishedRows, 2);
+      assert.strictEqual(pubResult.failedRows, 1);
+      assert.strictEqual(pubResult.batch.status, 'PARTIALLY_PUBLISHED');
+
+      // Verify structured publicationErrors
+      assert.ok(pubResult.batch.publicationErrors);
+      assert.strictEqual(pubResult.batch.publicationErrors.length, 1);
+      assert.strictEqual(pubResult.batch.publicationErrors[0].rowId, 'row-f7-002');
+      assert.strictEqual(pubResult.batch.publicationErrors[0].rowNumber, 3);
+
+      // Verify row 1 and row 3 are published
+      const updatedRow1 = await importRepo.getStagedRowById('row-f7-001');
+      const updatedRow2 = await importRepo.getStagedRowById('row-f7-002');
+      const updatedRow3 = await importRepo.getStagedRowById('row-f7-003');
+
+      assert.ok(updatedRow1?.publishedRevisionId);
+      assert.strictEqual(updatedRow2?.publishedRevisionId, undefined);
+      assert.ok(updatedRow3?.publishedRevisionId);
+
+      // Verify audit trail recorded failure
+      const auditTrail = await dataRepo.getAuditTrail();
+      const failureAudit = auditTrail.find(
+        (a) => a.action === 'IMPORT_ROW_REJECTED' && a.entityId === 'row-f7-002'
+      );
+      assert.ok(failureAudit);
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 8 & Test 9: Date Validation & Calendar Leap Years
+    // -----------------------------------------------------------------------
+    it('F8 & T9: should validate calendar validity, leap years, and reject impossible or inverted dates', () => {
+      // Valid calendar date
+      assert.strictEqual(RowNormalizationService.normalizeDate('31/12/2025'), '2025-12-31');
+
+      // Valid leap year day (2024 is a leap year)
+      assert.strictEqual(RowNormalizationService.normalizeDate('29/02/2024'), '2024-02-29');
+
+      // Invalid leap day (2025 is NOT a leap year) -> impossible date kept as raw unnormalized string so validator flags it
+      assert.strictEqual(RowNormalizationService.normalizeDate('29/02/2025'), '29/02/2025');
+
+      // Impossible calendar day (February 31) -> kept raw unnormalized
+      assert.strictEqual(RowNormalizationService.normalizeDate('31/02/2025'), '31/02/2025');
+
+      // Inverted month/day (12/31/2025 with declared DD/MM/YYYY) -> kept raw unnormalized
+      assert.strictEqual(RowNormalizationService.normalizeDate('12/31/2025'), '12/31/2025');
+
+      // Excel serial date 45657 -> 2024-12-31
+      assert.strictEqual(RowNormalizationService.normalizeDate(45657), '2024-12-31');
+
+      // Validator rejects invalid date value with INVALID_DATE_VALUE error
+      const row = BulkImportValidator.validateRow({
+        rowNumber: 2,
+        normalizedData: {
+          facilityId: 'fac-001',
+          serviceId: 'srv-001',
+          amount: 500,
+          effectiveFrom: '2025-02-31', // impossible date
+        },
+        schema: TARIFF_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f8',
+        rowId: 'row-f8-01',
+      });
+      assert.strictEqual(row.validationStatus, 'INVALID');
+      assert.ok(row.issues.some((i) => i.ruleId === 'INVALID_DATE_VALUE'));
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 9 & Test 10: SERVICE Schema Required Category Discrepancy
+    // -----------------------------------------------------------------------
+    it('F9 & T10: should enforce category as a required field in SERVICE_IMPORT_SCHEMA during import validation', () => {
+      const categoryCol = SERVICE_IMPORT_SCHEMA.columns.find((c) => c.canonicalName === 'category');
+      assert.ok(categoryCol);
+      assert.strictEqual(categoryCol.required, true, 'Category must be declared required in SERVICE schema');
+
+      const rowMissingCategory = BulkImportValidator.validateRow({
+        rowNumber: 2,
+        normalizedData: {
+          name: 'Emergency Ambulance Coordination',
+          description: '24/7 central ambulance dispatch',
+        },
+        schema: SERVICE_IMPORT_SCHEMA,
+        mode: 'CREATE',
+        batchId: 'batch-f9',
+        rowId: 'row-f9-01',
+      });
+
+      assert.strictEqual(rowMissingCategory.validationStatus, 'INVALID');
+      assert.ok(rowMissingCategory.issues.some((i) => i.field === 'category' && i.ruleId === 'REQUIRED_FIELD_MISSING'));
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 10 & Test 11: XLSX ZIP Bomb & Entry Count Safety Limits
+    // -----------------------------------------------------------------------
+    it('F10 & T11: should reject suspicious/oversized XLSX archive exceeding entry limits before full expansion', () => {
+      const bombFiles: Record<string, Uint8Array> = {
+        'xl/workbook.xml': strToU8('<workbook></workbook>'),
+      };
+      // Add 152 dummy files (exceeding MAX_ZIP_ENTRIES = 150)
+      for (let i = 0; i < 152; i++) {
+        bombFiles[`file_${i}.txt`] = strToU8('x');
+      }
+      const bombZip = zipSync(bombFiles);
+
+      assert.throws(
+        () => {
+          XlsxParser.parse(bombZip);
+        },
+        /ZIP entry limit exceeded/
+      );
+    });
+
+    // -----------------------------------------------------------------------
+    // Test 8: UPDATE Stale Concurrency Rejection
+    // -----------------------------------------------------------------------
+    it('T8: should detect and reject stale concurrency during bulk import publication when target entity was modified externally', async () => {
+      const facilityId = 'hosp-001';
+      const facility = await dataRepo.findById(facilityId);
+      assert.ok(facility);
+
+      const now = new Date().toISOString();
+      const batch = await importRepo.createBatch({
+        id: 'batch-t8-concurrency',
+        batchName: 'Stale Concurrency Test Batch',
+        targetEntityType: 'FACILITY',
+        format: 'CSV',
+        fileMetadata: {
+          originalFilename: 'facility_update.csv',
+          sanitizedFilename: 'facility_update.csv',
+          mimeType: 'text/csv',
+          sizeBytes: 300,
+          checksumSha256: 'hash-t8-01',
+          uploadedAt: now,
+        },
+        schemaVersion: '1.0',
+        status: 'APPROVED',
+        mode: 'UPDATE',
+        columnMappings: [],
+        counts: { totalRows: 1, validRows: 1, warningRows: 0, errorRows: 0, duplicateRows: 0, skippedRows: 0 },
+        uploaderId: 'user-ops-researcher-001',
+        reviewerId: 'user-ops-reviewer-001',
+        sourceCitation: 'Hospital Admin Notice',
+        sourceType: 'FACILITY_REPORTED',
+        verificationState: 'FACILITY_REPORTED',
+        dataOrigin: 'SYNTHETIC_DEMO',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      // Capture submission revision baseline
+      const initialHistory = await dataRepo.getRevisionHistory('FACILITY', facilityId);
+      const baselineRevisionId = initialHistory.length > 0 ? initialHistory[0].id : `rev-${facilityId}-0`;
+
+      const stagedRow = {
+        id: 'row-t8-stale-001',
+        batchId: batch.id,
+        sourceRowNumber: 2,
+        rawData: { facilityId, operatingHours: 'OPD: 08:00 - 20:00' },
+        normalizedData: { operatingHours: 'OPD: 08:00 - 20:00' },
+        validationStatus: 'VALID' as const,
+        issues: [],
+        mode: 'UPDATE' as const,
+        targetEntityId: facilityId,
+        targetRevisionIdAtSubmission: baselineRevisionId,
+      };
+      await importRepo.saveStagedRows([stagedRow]);
+
+      // Simulate intervening external revision on facility
+      await dataRepo.createRevision({
+        entityType: 'FACILITY',
+        entityId: facilityId,
+        revisionNumber: 2,
+        changeSummary: 'Intervening emergency phone update',
+        previousData: {},
+        newData: { 'contact.primaryPhone': '+91 836 222 9999' },
+        sourceId: 'src-intervening-t8',
+        createdBy: 'admin-external',
+      });
+
+      // Attempting publication on the stale row must fail and record error in publicationErrors
+      await assert.rejects(
+        bulkImportService.publishApprovedBatch({
+          batchId: batch.id,
+          reviewerId: 'user-ops-reviewer-001',
+          verificationOptions: {
+            verificationState: 'FACILITY_REPORTED',
+            sourceType: 'FACILITY_REPORTED',
+            sourceOrganization: 'Hospital Admin',
+            sourceTitle: 'Hospital Admin Notice',
+          },
+        }),
+        /All rows failed to publish.*Concurrency Conflict/
+      );
+    });
+
+    // -----------------------------------------------------------------------
+    // Finding 4 & Test 12: LocalImportWorker Scheduled Processing Lifecycle
+    // -----------------------------------------------------------------------
+    it('F4 & T12: should process queued jobs via LocalImportWorker and verify lifecycle state transitions', async () => {
+      const queue = new LocalAsyncImportQueue();
+      const worker = new LocalImportWorker(queue);
+
+      let processedBatchId = '';
+      worker.setProcessor({
+        async processBatch(batchId: string) {
+          processedBatchId = batchId;
+        },
+        async publishBatch() {},
+      });
+
+      const queuedJob = await queue.enqueue({
+        batchId: 'batch-f4-queue',
+        type: 'PARSE_AND_VALIDATE',
+        payload: { fileContent: 'facility_name,category,city\nBelagavi Clinic,CLINIC,Belagavi\n' },
+      });
+
+      assert.strictEqual(queuedJob.status, 'QUEUED');
+
+      // Start worker
+      worker.start();
+
+      // Drain queued jobs
+      await worker.drain();
+      worker.stop();
+
+      assert.strictEqual(processedBatchId, 'batch-f4-queue');
+      const completedJob = await queue.getJob(queuedJob.id);
+      assert.ok(completedJob);
+      assert.strictEqual(completedJob.status, 'COMPLETED');
+      assert.ok(completedJob.completedAt);
+    });
+  });
 });
+
+

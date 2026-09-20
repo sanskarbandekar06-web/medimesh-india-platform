@@ -175,9 +175,12 @@ export default function BulkImportReviewPage() {
       });
 
       setBatch(res.batch);
+      const isPartial = res.batch.status === 'PARTIALLY_PUBLISHED';
       setPublicationSuccess({
         publishedCount: res.publishedRows,
-        message: `Successfully published ${res.publishedRows} records via ControlledPublicationService.`,
+        message: isPartial
+          ? `Partially published ${res.publishedRows} records. ${res.batch.publicationErrors?.length || 0} row(s) failed publication checks and remain unpublished.`
+          : `Successfully published ${res.publishedRows} records via ControlledPublicationService.`,
       });
       setIsProcessing(false);
     } catch (err) {

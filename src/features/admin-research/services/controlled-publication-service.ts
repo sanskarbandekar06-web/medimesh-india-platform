@@ -221,10 +221,11 @@ export class ControlledPublicationService {
     });
 
     // Step B: Mutate target entity via Adapter
+    const normalizedFields = this.validator.normalizePayload(context.stagedFields);
     const mutation = await adapter.applyMutation(
       mode,
       context.targetEntityId,
-      context.stagedFields,
+      normalizedFields,
       source.id
     );
 
@@ -399,14 +400,36 @@ export class ControlledPublicationService {
       if (!row) throw new Error(`Staged import row not found with ID '${id}'.`);
       const batch = await this.importRepo.getBatchById(row.batchId);
       if (!batch) throw new Error(`Bulk import batch not found with ID '${row.batchId}'.`);
+
+      const stagedFields = { ...row.normalizedData };
+      let targetEntityId = row.targetEntityId ?? null;
+
+      // Finding 1: Normalize TARIFF amount alias
+      if (batch.targetEntityType === 'TARIFF') {
+        if (stagedFields.standardRateInr !== undefined && stagedFields.amount === undefined) {
+          stagedFields.amount = stagedFields.standardRateInr;
+          delete stagedFields.standardRateInr;
+        }
+      }
+
+      // Finding 2: Isolate HOSPITAL_PROFILE parent facilityId from mutable profile fields
+      if (batch.targetEntityType === 'HOSPITAL_PROFILE') {
+        targetEntityId =
+          targetEntityId ||
+          (typeof stagedFields.facilityId === 'string' ? stagedFields.facilityId : null) ||
+          (typeof stagedFields.targetEntityId === 'string' ? stagedFields.targetEntityId : null);
+        delete stagedFields.facilityId;
+        delete stagedFields.targetEntityId;
+      }
+
       return {
         id: row.id,
         submitterId: batch.uploaderId,
         targetEntityType: batch.targetEntityType,
-        targetEntityId: row.targetEntityId ?? null,
+        targetEntityId,
         targetRevisionIdAtSubmission: row.targetRevisionIdAtSubmission ?? null,
         currentSnapshotData: null,
-        stagedFields: row.normalizedData,
+        stagedFields,
         changeSummary: `Bulk import publication: ${batch.targetEntityType} (Row ${row.sourceRowNumber} from ${batch.fileMetadata.sanitizedFilename})`,
         sourceCitation: batch.sourceCitation,
         status: batch.status,

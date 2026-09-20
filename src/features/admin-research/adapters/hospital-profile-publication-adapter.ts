@@ -142,8 +142,9 @@ export class HospitalProfilePublicationAdapter implements IPublicationTargetAdap
 
       const targetId = resolution.publishedEntityId;
       const target =
+        (await this.hospitalRepo.getProfileByFacilityId(entityId)) ||
         (await this.hospitalRepo.getProfileByFacilityId(targetId)) ||
-        (resolution.currentData ? ({ ...resolution.currentData, id: targetId } as unknown as HospitalProfile) : null);
+        (resolution.currentData ? ({ ...resolution.currentData, id: targetId, facilityId: entityId } as unknown as HospitalProfile) : null);
 
       if (!target) {
         throw new Error(`Hospital profile not found for ID '${targetId}'.`);

@@ -50,6 +50,7 @@ export default function NewBulkImportPage() {
   const [customOverrides, setCustomOverrides] = useState<Record<string, string>>({});
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [processingStep, setProcessingStep] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const currentSchema = ImportSchemaRegistry.getSchema(targetEntity);
@@ -153,6 +154,7 @@ export default function NewBulkImportPage() {
     }
 
     setIsSubmitting(true);
+    setProcessingStep('Registering batch & calculating checksum...');
 
     try {
       // 1. Create batch
@@ -172,14 +174,19 @@ export default function NewBulkImportPage() {
         customColumnMappings: customOverrides,
       });
 
+      setProcessingStep('Parsing spreadsheet & executing non-blocking validation...');
+      await new Promise((r) => setTimeout(r, 10));
+
       // 2. Execute parsing, mapping, normalization & validation
       await bulkImportService.processBatch(batch.id, fileContent, selectedSheet);
 
+      setProcessingStep('Finalizing staged records...');
       // Redirect to batch details
       router.push(`/ops/imports/${batch.id}`);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : String(err));
       setIsSubmitting(false);
+      setProcessingStep(null);
     }
   };
 
@@ -335,7 +342,7 @@ export default function NewBulkImportPage() {
               {isSubmitting ? (
                 <>
                   <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Parsing & Staging Dataset...</span>
+                  <span>{processingStep || 'Parsing & Staging Dataset...'}</span>
                 </>
               ) : (
                 <span>Stage Import for Review →</span>

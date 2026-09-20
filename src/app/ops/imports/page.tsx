@@ -46,12 +46,14 @@ export default function BulkImportsDashboardPage() {
   const totalBatches = batches.length;
   const stagedBatches = batches.filter((b) => b.status === 'STAGED' || b.status === 'VALIDATED').length;
   const reviewBatches = batches.filter((b) => b.status === 'UNDER_REVIEW' || b.status === 'APPROVED').length;
-  const publishedBatches = batches.filter((b) => b.status === 'PUBLISHED').length;
+  const publishedBatches = batches.filter((b) => b.status === 'PUBLISHED' || b.status === 'PARTIALLY_PUBLISHED').length;
 
   const getStatusBadge = (status: BulkImportStatus) => {
     switch (status) {
       case 'PUBLISHED':
         return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
+      case 'PARTIALLY_PUBLISHED':
+        return 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30';
       case 'APPROVED':
         return 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/30';
       case 'UNDER_REVIEW':

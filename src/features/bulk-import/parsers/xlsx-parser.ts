@@ -29,12 +29,49 @@ export interface ParsedXlsxResult {
   rows: ParsedXlsxRow[];
 }
 
+export const MAX_UNCOMPRESSED_ARCHIVE_BYTES = 50 * 1024 * 1024; // 50 MB threshold
+export const MAX_ZIP_ENTRIES = 150;
+
 export class XlsxParser {
+  /**
+   * Safely unzips an archive enforcing memory bounds and entry limits.
+   */
+  private static safeUnzip(content: Uint8Array): Record<string, Uint8Array> {
+    let entryCount = 0;
+    let totalUncompressedBytes = 0;
+
+    return unzipSync(content, {
+      filter(file) {
+        entryCount++;
+        if (entryCount > MAX_ZIP_ENTRIES) {
+          throw new Error(`XLSX Parse Error: ZIP entry limit exceeded (>${MAX_ZIP_ENTRIES}).`);
+        }
+        totalUncompressedBytes += file.originalSize;
+        if (totalUncompressedBytes > MAX_UNCOMPRESSED_ARCHIVE_BYTES) {
+          throw new Error(
+            `XLSX Parse Error: Archive uncompressed size exceeds ${MAX_UNCOMPRESSED_ARCHIVE_BYTES / (1024 * 1024)}MB safety threshold.`
+          );
+        }
+        return (
+          file.name.startsWith('xl/') ||
+          file.name === '[Content_Types].xml' ||
+          file.name.startsWith('_rels/')
+        );
+      },
+    });
+  }
+
   /**
    * Inspects workbook and lists available worksheet names.
    */
   static getWorksheetNames(content: Uint8Array): string[] {
-    const files = unzipSync(content);
+    let files: Record<string, Uint8Array>;
+    try {
+      files = this.safeUnzip(content);
+    } catch (err) {
+      throw new Error(`XLSX Parse Error: Failed to inspect XLSX archive. ${err instanceof Error ? err.message : String(err)}`);
+    }
+
     const workbookXmlBytes = files['xl/workbook.xml'];
     if (!workbookXmlBytes) {
       throw new Error('XLSX Parse Error: Invalid XLSX file (xl/workbook.xml missing).');
@@ -50,7 +87,7 @@ export class XlsxParser {
   static parse(content: Uint8Array, sheetNameOrIndex?: string | number): ParsedXlsxResult {
     let files: Record<string, Uint8Array>;
     try {
-      files = unzipSync(content);
+      files = this.safeUnzip(content);
     } catch (err) {
       throw new Error(`XLSX Parse Error: Failed to decompress XLSX archive. ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -226,7 +263,7 @@ export class XlsxParser {
     const rowRegex = /<row\b[^>]*\br="(\d+)"[^>]*>([\s\S]*?)<\/row>/gi;
     let rowMatch: RegExpExecArray | null;
 
-    let headers: string[] = [];
+    const headers: string[] = [];
     const colIndexToHeader = new Map<string, string>();
 
     while ((rowMatch = rowRegex.exec(sheetXml)) !== null) {
@@ -237,13 +274,17 @@ export class XlsxParser {
 
       if (rowNumber === 1 || headers.length === 0) {
         // First row contains headers
-        const sortedColLetters = Array.from(cellMap.keys()).sort((a, b) => this.colLetterToIndex(a) - this.colLetterToIndex(b));
-        headers = sortedColLetters.map((col) => {
+        const sortedColLetters = Array.from(cellMap.keys()).sort(
+          (a, b) => this.colLetterToIndex(a) - this.colLetterToIndex(b)
+        );
+        for (const col of sortedColLetters) {
           const rawHeader = cellMap.get(col) ?? '';
           const trimmed = rawHeader.trim();
-          colIndexToHeader.set(col, trimmed);
-          return trimmed;
-        });
+          if (trimmed !== '') {
+            colIndexToHeader.set(col, trimmed);
+            headers.push(trimmed);
+          }
+        }
         continue;
       }
 
@@ -256,12 +297,8 @@ export class XlsxParser {
       const rowData: Record<string, string> = {};
       const rawValues: string[] = [];
 
-      for (let i = 0; i < headers.length; i++) {
-        const header = headers[i];
-        if (!header) continue;
-
-        // Find cell by column letter corresponding to header index
-        const colLetter = this.indexToColLetter(i);
+      // Physical column-letter mapping: read cell at exact column letter corresponding to each header
+      for (const [colLetter, header] of colIndexToHeader.entries()) {
         const cellValue = cellMap.get(colLetter) ?? '';
         const sanitized = FormulaSanitizer.sanitizeCellValue(cellValue);
         rowData[header] = String(sanitized ?? '');
