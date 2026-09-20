@@ -38,6 +38,12 @@ export function OpsNav({ activeRole = 'REVIEWER', className }: OpsNavProps) {
       roles: ['ADMIN', 'RESEARCHER'],
     },
     {
+      label: 'Bulk Import',
+      href: '/ops/imports',
+      exact: false,
+      roles: ['ADMIN', 'REVIEWER', 'RESEARCHER'],
+    },
+    {
       label: 'Review Queues',
       href: '/ops/review',
       exact: false,

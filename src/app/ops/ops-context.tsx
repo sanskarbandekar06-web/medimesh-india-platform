@@ -11,7 +11,7 @@
  * - Dynamic role switcher with localStorage persistence.
  */
 
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext } from 'react';
 import type { OperationalRole } from '@/features/admin-research/domain/index.ts';
 
 interface OpsContextType {
@@ -36,25 +36,47 @@ const ROLE_USER_MAP: Record<OperationalRole, string> = {
   RESEARCHER: 'user-ops-researcher-001',
 };
 
+let memoryRole: OperationalRole | null = 'REVIEWER';
+const listeners = new Set<() => void>();
+
+function subscribe(callback: () => void) {
+  listeners.add(callback);
+  const handleStorage = () => callback();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', handleStorage);
+  }
+  return () => {
+    listeners.delete(callback);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleStorage);
+    }
+  };
+}
+
+function getSnapshot(): OperationalRole | null {
+  if (typeof window === 'undefined') return 'REVIEWER';
+  try {
+    const stored = window.localStorage.getItem(ROLE_STORAGE_KEY);
+    if (stored === 'GUEST') return null;
+    if (stored === 'ADMIN' || stored === 'REVIEWER' || stored === 'RESEARCHER') {
+      return stored as OperationalRole;
+    }
+  } catch {
+    // ignore
+  }
+  return memoryRole;
+}
+
+function getServerSnapshot(): OperationalRole | null {
+  return 'REVIEWER';
+}
+
 export function OpsRoleProvider({ children }: { children: React.ReactNode }) {
-  const [activeRole, setActiveRole] = useState<OperationalRole | null>('REVIEWER');
+  const activeRole = React.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const isLoading = false;
 
-  React.useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(ROLE_STORAGE_KEY);
-      if (stored === 'GUEST') {
-        setActiveRole(null);
-      } else if (stored === 'ADMIN' || stored === 'REVIEWER' || stored === 'RESEARCHER') {
-        setActiveRole(stored as OperationalRole);
-      }
-    } catch {
-      // localStorage unavailable
-    }
-  }, []);
-
   const setRole = (role: OperationalRole | null) => {
-    setActiveRole(role);
+    memoryRole = role;
     try {
       if (role === null) {
         window.localStorage.setItem(ROLE_STORAGE_KEY, 'GUEST');
@@ -64,6 +86,7 @@ export function OpsRoleProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    listeners.forEach((listener) => listener());
   };
 
   const activeUserId = activeRole ? ROLE_USER_MAP[activeRole] : 'guest-user-unauth';

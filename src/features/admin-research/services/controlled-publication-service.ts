@@ -39,6 +39,8 @@ import type { IResearchRepository } from '../repositories/interfaces.ts';
 import { syntheticResearchRepository } from '../repositories/synthetic-admin-repository.ts';
 import type { IFacilityProposalRepository } from '../../portal/repositories/interfaces.ts';
 import { syntheticFacilityProposalRepository } from '../../portal/repositories/synthetic-portal-repository.ts';
+import type { IBulkImportRepository } from '../../bulk-import/repositories/interfaces.ts';
+import { syntheticBulkImportRepository } from '../../bulk-import/repositories/synthetic-import-repository.ts';
 
 export interface IngestionPublicationContext {
   id: string;
@@ -64,6 +66,7 @@ export class ControlledPublicationService {
   private researchRepo: IResearchRepository;
   private proposalRepo: IFacilityProposalRepository;
   private correctionRepo: ICorrectionRepository;
+  private importRepo: IBulkImportRepository;
 
   constructor(dependencies?: {
     authService?: OperationalAuthService;
@@ -76,6 +79,7 @@ export class ControlledPublicationService {
     researchRepo?: IResearchRepository;
     proposalRepo?: IFacilityProposalRepository;
     correctionRepo?: ICorrectionRepository;
+    importRepo?: IBulkImportRepository;
   }) {
     const dataRepo = (dependencies?.sourceRepo as any) ?? (dependencies?.correctionRepo as any) ?? getDefaultRepository();
     this.authService = dependencies?.authService ?? operationalAuthService;
@@ -87,6 +91,7 @@ export class ControlledPublicationService {
     this.researchRepo = dependencies?.researchRepo ?? syntheticResearchRepository;
     this.proposalRepo = dependencies?.proposalRepo ?? syntheticFacilityProposalRepository;
     this.correctionRepo = dependencies?.correctionRepo ?? dataRepo;
+    this.importRepo = dependencies?.importRepo ?? syntheticBulkImportRepository;
 
     // Initialize adapters
     if (dependencies?.adapterRegistry) {
@@ -102,10 +107,10 @@ export class ControlledPublicationService {
   }
 
   /**
-   * Universal publication execution for any approved ingestion item (Research, Proposal, or Correction).
+   * Universal publication execution for any approved ingestion item (Research, Proposal, Correction, or Import).
    */
   async executePublication(params: {
-    ingestionType: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION';
+    ingestionType: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION' | 'IMPORT';
     ingestionItemId: string;
     reviewerId: string;
     verificationOptions: PublicationVerificationOptions;
@@ -266,6 +271,8 @@ export class ControlledPublicationService {
         ? 'RESEARCH_RECORD_PUBLISHED'
         : ingestionType === 'PROPOSAL'
         ? 'PROPOSAL_PUBLISHED'
+        : ingestionType === 'IMPORT'
+        ? 'IMPORT_PUBLISHED'
         : 'CORRECTION_PUBLISHED';
 
     await this.auditRepo.recordEntry({
@@ -351,10 +358,10 @@ export class ControlledPublicationService {
   }
 
   /**
-   * Resolves unified ingestion context across research, proposals, and corrections.
+   * Resolves unified ingestion context across research, proposals, corrections, and bulk imports.
    */
   private async resolveIngestionContext(
-    type: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION',
+    type: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION' | 'IMPORT',
     id: string
   ): Promise<IngestionPublicationContext> {
     if (type === 'RESEARCH') {
@@ -387,6 +394,23 @@ export class ControlledPublicationService {
         sourceCitation: prop.officialSourceCitation,
         status: prop.status,
       };
+    } else if (type === 'IMPORT') {
+      const row = await this.importRepo.getStagedRowById(id);
+      if (!row) throw new Error(`Staged import row not found with ID '${id}'.`);
+      const batch = await this.importRepo.getBatchById(row.batchId);
+      if (!batch) throw new Error(`Bulk import batch not found with ID '${row.batchId}'.`);
+      return {
+        id: row.id,
+        submitterId: batch.uploaderId,
+        targetEntityType: batch.targetEntityType,
+        targetEntityId: row.targetEntityId ?? null,
+        targetRevisionIdAtSubmission: row.targetRevisionIdAtSubmission ?? null,
+        currentSnapshotData: null,
+        stagedFields: row.normalizedData,
+        changeSummary: `Bulk import publication: ${batch.targetEntityType} (Row ${row.sourceRowNumber} from ${batch.fileMetadata.sanitizedFilename})`,
+        sourceCitation: batch.sourceCitation,
+        status: batch.status,
+      };
     } else {
       // CORRECTION
       const corr = await this.correctionRepo.getById(id);
@@ -410,7 +434,7 @@ export class ControlledPublicationService {
    * Updates ingestion item status to PUBLISHED/ACCEPTED.
    */
   private async markIngestionItemPublished(
-    type: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION',
+    type: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION' | 'IMPORT',
     id: string,
     revisionId: string,
     reviewerId: string,
@@ -420,6 +444,11 @@ export class ControlledPublicationService {
       await this.researchRepo.updateStatus(id, 'PUBLISHED', reviewerId, notes, revisionId);
     } else if (type === 'PROPOSAL') {
       await this.proposalRepo.updateStatus(id, 'ACCEPTED', reviewerId, notes, revisionId);
+    } else if (type === 'IMPORT') {
+      await this.importRepo.updateStagedRow(id, {
+        publishedRevisionId: revisionId,
+        publishedAt: new Date().toISOString(),
+      });
     } else {
       await this.correctionRepo.reviewCorrection(id, reviewerId, 'ACCEPTED', notes || 'Published', revisionId);
     }
@@ -432,11 +461,25 @@ export class ControlledPublicationService {
     context: IngestionPublicationContext;
     verificationState: string;
     publishedEntityId: string;
-    ingestionType: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION';
+    ingestionType: 'RESEARCH' | 'PROPOSAL' | 'CORRECTION' | 'IMPORT';
   }): Promise<void> {
     const { context, verificationState, publishedEntityId, ingestionType } = params;
     const isVerified = verificationState === 'MEDIMESH_VERIFIED';
     const stateLabel = isVerified ? 'MEDIMESH verified' : 'Facility-reported';
+
+    if (ingestionType === 'IMPORT') {
+      if (this.notifRepo.createNotification) {
+        await this.notifRepo.createNotification({
+          userId: context.submitterId,
+          type: 'SYSTEM',
+          title: 'Bulk Import Row Published',
+          message: `Your imported record for ${context.targetEntityType} (${context.changeSummary}) has been published. Verification status: ${stateLabel}.`,
+          relatedEntityType: context.targetEntityType === 'FACILITY' ? 'FACILITY' : undefined,
+          relatedEntityId: publishedEntityId,
+        });
+      }
+      return;
+    }
 
     if (ingestionType === 'CORRECTION') {
       if (this.notifRepo.createNotification) {
